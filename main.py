@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""THE WORLD TODAY - front page of world news, Sunday 29 November 2026.
+"""THE WORLD TODAY -- Sunday 29 November 2026.
 
-Self-contained, Python standard library only. Renders a 1024x1024 PNG
-newspaper front page with an embedded 5x7 bitmap font. No Pillow, no
-system fonts, no network access. Output is deterministic: running the
-program twice produces byte-identical PNG files.
+A 1024x1024 newspaper front page drawn with the Python standard library
+only. Every letter is drawn from an embedded 5x7 bitmap font and the PNG
+is encoded by hand (zlib + struct). No Pillow, no system fonts, no network
+access. Running it twice produces byte-identical output.
+
+    python3 main.py
+    -> output/29-nov-2026-news.png
+
+All six stories are from Saturday 28 November 2026.
 """
 
 import math
@@ -12,379 +17,727 @@ import os
 import struct
 import zlib
 
-W, H = 1024, 1024
-PAPER = (252, 250, 244)
-INK = (22, 22, 22)
-RED = (158, 28, 28)
-SLATE = (38, 48, 66)
-SKY = (52, 68, 96)
-GREY = (96, 94, 86)
-ORANGE = (214, 110, 40)
-YELLOW = (240, 200, 80)
-CREAM = (235, 232, 222)
-DARK = (24, 30, 44)
+W = 1024
+H = 1024
 
-# ---------------------------------------------------------------- font
-# 5x7 bitmap font. Each glyph is 7 rows of 5 bits ('1' = ink).
+# ------------------------------------------------------------------ font ---
+# 5x7 bitmap font. Each glyph is 7 rows of 5 cells; '#' is ink, '.' blank.
+# Only the characters the page needs are defined; anything else draws as
+# a blank space.
 FONT = {
-    ' ': ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
-    '!': ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
-    '"': ("01010", "01010", "00000", "00000", "00000", "00000", "00000"),
-    '#': ("01010", "01010", "11111", "01010", "11111", "01010", "01010"),
-    '$': ("00100", "01111", "10100", "01110", "00101", "11110", "00100"),
-    '%': ("11001", "11010", "00010", "00100", "01000", "01011", "10011"),
-    '&': ("01100", "10010", "10100", "01000", "10101", "10010", "01101"),
-    "'": ("00100", "00100", "01000", "00000", "00000", "00000", "00000"),
-    '(': ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
-    ')': ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
-    '*': ("00000", "10101", "01110", "10101", "00000", "00000", "00000"),
-    '+': ("00000", "00100", "00100", "01110", "00100", "00100", "00000"),
-    ',': ("00000", "00000", "00000", "00000", "01100", "00100", "01000"),
-    '-': ("00000", "00000", "00000", "01110", "00000", "00000", "00000"),
-    '.': ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
-    '/': ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
-    '0': ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
-    '1': ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
-    '2': ("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
-    '3': ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
-    '4': ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
-    '5': ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
-    '6': ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
-    '7': ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
-    '8': ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
-    '9': ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
-    ':': ("00000", "01100", "01100", "00000", "01100", "01100", "00000"),
-    ';': ("00000", "01100", "01100", "00000", "01100", "00100", "01000"),
-    '<': ("00010", "00100", "01000", "10000", "01000", "00100", "00010"),
-    '=': ("00000", "00000", "11111", "00000", "11111", "00000", "00000"),
-    '>': ("10000", "01000", "00100", "00010", "00100", "01000", "10000"),
-    '?': ("01110", "10001", "00001", "00110", "00100", "00000", "00100"),
-    '@': ("01110", "10001", "10111", "10101", "10110", "10000", "01110"),
-    'A': ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    'B': ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
-    'C': ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    'D': ("11100", "10010", "10001", "10001", "10001", "10010", "11100"),
-    'E': ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    'F': ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
-    'G': ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
-    'H': ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    'I': ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
-    'J': ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
-    'K': ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
-    'L': ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    'M': ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    'N': ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    'O': ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    'P': ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    'Q': ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
-    'R': ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    'S': ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
-    'T': ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    'U': ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    'V': ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
-    'W': ("10001", "10001", "10001", "10101", "10101", "11011", "10001"),
-    'X': ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
-    'Y': ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-    'Z': ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
-    '_': ("00000", "00000", "00000", "00000", "00000", "00000", "11111"),
-    'a': ("00000", "00000", "01110", "00001", "01111", "10001", "01111"),
-    'b': ("10000", "10000", "11110", "10001", "10001", "10001", "11110"),
-    'c': ("00000", "00000", "01110", "10000", "10000", "10001", "01110"),
-    'd': ("00001", "00001", "01111", "10001", "10001", "10001", "01111"),
-    'e': ("00000", "00000", "01110", "10001", "11111", "10000", "01110"),
-    'f': ("00110", "01001", "01000", "11110", "01000", "01000", "01000"),
-    'g': ("00000", "01111", "10001", "10001", "01111", "00001", "01110"),
-    'h': ("10000", "10000", "11110", "10001", "10001", "10001", "10001"),
-    'i': ("00100", "00000", "01100", "00100", "00100", "00100", "01110"),
-    'j': ("00010", "00000", "00110", "00010", "00010", "10010", "01100"),
-    'k': ("10000", "10000", "10010", "10100", "11000", "10100", "10010"),
-    'l': ("01100", "00100", "00100", "00100", "00100", "00100", "01110"),
-    'm': ("00000", "00000", "11010", "10101", "10101", "10101", "10101"),
-    'n': ("00000", "00000", "11110", "10001", "10001", "10001", "10001"),
-    'o': ("00000", "00000", "01110", "10001", "10001", "10001", "01110"),
-    'p': ("00000", "00000", "11110", "10001", "10001", "11110", "10000"),
-    'q': ("00000", "00000", "01111", "10001", "10001", "01111", "00001"),
-    'r': ("00000", "00000", "10110", "11001", "10000", "10000", "10000"),
-    's': ("00000", "00000", "01111", "10000", "01110", "00001", "11110"),
-    't': ("01000", "01000", "11100", "01000", "01000", "01000", "00110"),
-    'u': ("00000", "00000", "10001", "10001", "10001", "10011", "01101"),
-    'v': ("00000", "00000", "10001", "10001", "10001", "01010", "00100"),
-    'w': ("00000", "00000", "10001", "10101", "10101", "10101", "01010"),
-    'x': ("00000", "00000", "10001", "01010", "00100", "01010", "10001"),
-    'y': ("00000", "00000", "10001", "10001", "01111", "00001", "01110"),
-    'z': ("00000", "00000", "11111", "00010", "00100", "01000", "11111"),
+    'A': (" .###. ",
+          " #...# ",
+          " #...# ",
+          " ##### ",
+          " #...# ",
+          " #...# ",
+          " #...# "),
+    'B': (" ####. ",
+          " #...# ",
+          " #...# ",
+          " ####. ",
+          " #...# ",
+          " #...# ",
+          " ####. "),
+    'C': (" .#### ",
+          " #.... ",
+          " #.... ",
+          " #.... ",
+          " #.... ",
+          " #.... ",
+          " .#### "),
+    'D': (" ####. ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " ####. "),
+    'E': (" ##### ",
+          " #.... ",
+          " #.... ",
+          " ####. ",
+          " #.... ",
+          " #.... ",
+          " ##### "),
+    'F': (" ##### ",
+          " #.... ",
+          " #.... ",
+          " ####. ",
+          " #.... ",
+          " #.... ",
+          " #.... "),
+    'G': (" .#### ",
+          " #.... ",
+          " #.... ",
+          " #.### ",
+          " #...# ",
+          " #...# ",
+          " .###. "),
+    'H': (" #...# ",
+          " #...# ",
+          " #...# ",
+          " ##### ",
+          " #...# ",
+          " #...# ",
+          " #...# "),
+    'I': (" .###. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " .###. "),
+    'J': (" ..### ",
+          " ...#. ",
+          " ...#. ",
+          " ...#. ",
+          " ...#. ",
+          " #..#. ",
+          " .##.. "),
+    'K': (" #...# ",
+          " #..#. ",
+          " #.#.. ",
+          " ##... ",
+          " #.#.. ",
+          " #..#. ",
+          " #...# "),
+    'L': (" #.... ",
+          " #.... ",
+          " #.... ",
+          " #.... ",
+          " #.... ",
+          " #.... ",
+          " ##### "),
+    'M': (" #...# ",
+          " ##.## ",
+          " #.#.# ",
+          " #.#.# ",
+          " #...# ",
+          " #...# ",
+          " #...# "),
+    'N': (" #...# ",
+          " ##..# ",
+          " #.#.# ",
+          " #..## ",
+          " #...# ",
+          " #...# ",
+          " #...# "),
+    'O': (" .###. ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " .###. "),
+    'P': (" ####. ",
+          " #...# ",
+          " #...# ",
+          " ####. ",
+          " #.... ",
+          " #.... ",
+          " #.... "),
+    'Q': (" .###. ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #.#.# ",
+          " #..#. ",
+          " .##.# "),
+    'R': (" ####. ",
+          " #...# ",
+          " #...# ",
+          " ####. ",
+          " #.#.. ",
+          " #..#. ",
+          " #...# "),
+    'S': (" .#### ",
+          " #.... ",
+          " #.... ",
+          " .###. ",
+          " ....# ",
+          " ....# ",
+          " ####. "),
+    'T': (" ##### ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. "),
+    'U': (" #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " .###. "),
+    'V': (" #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " #...# ",
+          " .#.#. ",
+          " ..#.. "),
+    'W': (" #...# ",
+          " #...# ",
+          " #...# ",
+          " #.#.# ",
+          " #.#.# ",
+          " ##.## ",
+          " #...# "),
+    'X': (" #...# ",
+          " #...# ",
+          " .#.#. ",
+          " ..#.. ",
+          " .#.#. ",
+          " #...# ",
+          " #...# "),
+    'Y': (" #...# ",
+          " #...# ",
+          " .#.#. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. "),
+    'Z': (" ##### ",
+          " ....# ",
+          " ...#. ",
+          " ..#.. ",
+          " .#... ",
+          " #.... ",
+          " ##### "),
+    '0': (" .###. ",
+          " #..## ",
+          " #.#.# ",
+          " ##..# ",
+          " #...# ",
+          " #...# ",
+          " .###. "),
+    '1': (" ..#.. ",
+          " .##.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " .###. "),
+    '2': (" .###. ",
+          " #...# ",
+          " ....# ",
+          " ...#. ",
+          " ..#.. ",
+          " .#... ",
+          " ##### "),
+    '3': (" ####. ",
+          " ....# ",
+          " ....# ",
+          " .###. ",
+          " ....# ",
+          " ....# ",
+          " ####. "),
+    '4': (" ...#. ",
+          " ..##. ",
+          " .#.#. ",
+          " #..#. ",
+          " ##### ",
+          " ...#. ",
+          " ...#. "),
+    '5': (" ##### ",
+          " #.... ",
+          " ####. ",
+          " ....# ",
+          " ....# ",
+          " #...# ",
+          " .###. "),
+    '6': (" .###. ",
+          " #.... ",
+          " #.... ",
+          " ####. ",
+          " #...# ",
+          " #...# ",
+          " .###. "),
+    '7': (" ##### ",
+          " ....# ",
+          " ...#. ",
+          " ...#. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. "),
+    '8': (" .###. ",
+          " #...# ",
+          " #...# ",
+          " .###. ",
+          " #...# ",
+          " #...# ",
+          " .###. "),
+    '9': (" .###. ",
+          " #...# ",
+          " #...# ",
+          " .#### ",
+          " ....# ",
+          " ....# ",
+          " .###. "),
+    ' ': (" ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... "),
+    '.': (" ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " .##.. "),
+    ',': (" ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " .##.. ",
+          " .#... "),
+    ':': (" ..... ",
+          " .##.. ",
+          " .##.. ",
+          " ..... ",
+          " .##.. ",
+          " .##.. ",
+          " ..... "),
+    ';': (" ..... ",
+          " .##.. ",
+          " .##.. ",
+          " ..... ",
+          " .##.. ",
+          " .##.. ",
+          " .#... "),
+    '-': (" ..... ",
+          " ..... ",
+          " ..... ",
+          " .###. ",
+          " ..... ",
+          " ..... ",
+          " ..... "),
+    '/': (" ....# ",
+          " ....# ",
+          " ...#. ",
+          " ..#.. ",
+          " .#... ",
+          " #.... ",
+          " #.... "),
+    '(': (" ...## ",
+          " ..#.. ",
+          " .#... ",
+          " .#... ",
+          " .#... ",
+          " ..#.. ",
+          " ...## "),
+    ')': (" ##... ",
+          " ..#.. ",
+          " ...#. ",
+          " ...#. ",
+          " ...#. ",
+          " ..#.. ",
+          " ##... "),
+    "'": (" ..#.. ",
+          " ..#.. ",
+          " .#... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... "),
+    '"': (" .#.#. ",
+          " .#.#. ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... ",
+          " ..... "),
+    '%': (" ##..# ",
+          " ##.#. ",
+          " ...#. ",
+          " ..#.. ",
+          " .#... ",
+          " #.##. ",
+          " #..## "),
+    '+': (" ..... ",
+          " ..#.. ",
+          " ..#.. ",
+          " .###. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..... "),
+    '=': (" ..... ",
+          " ..... ",
+          " .###. ",
+          " ..... ",
+          " .###. ",
+          " ..... ",
+          " ..... "),
+    '!': (" ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..#.. ",
+          " ..... ",
+          " ..#.. "),
+    '?': (" .###. ",
+          " #...# ",
+          " ....# ",
+          " ...#. ",
+          " ..#.. ",
+          " ..... ",
+          " ..#.. "),
+    '$': (" ..#.. ",
+          " .#### ",
+          " #.#.. ",
+          " .###. ",
+          " ..#.# ",
+          " ####. ",
+          " ..#.. "),
+    '&': (" .##.. ",
+          " #..#. ",
+          " #.#.. ",
+          " .#... ",
+          " #.#.# ",
+          " #..#. ",
+          " .##.# "),
 }
 
+# Strip the padding spaces I typed for readability: glyphs are 5 wide.
+FONT = {ch: tuple(row.strip()[:5].ljust(5, '.') for row in rows)
+        for ch, rows in FONT.items()}
 
-def text_w(s, scale):
-    """Pixel width of a string at the given scale."""
-    return len(s) * 6 * scale
+# ---------------------------------------------------------------- canvas ---
+WHITE = (255, 255, 255)
+BLACK = (20, 20, 20)
+INK = (30, 30, 30)
+GREY = (110, 110, 110)
+RULE = (60, 60, 60)
+NIGHT = (12, 18, 52)
+NIGHT_DEEP = (6, 9, 28)
+MOON = (235, 228, 190)
+STAR = (220, 225, 255)
+WINDOW = (255, 205, 90)
+BEAM = (90, 115, 190)
+RED = (200, 40, 40)
 
 
-def wrap(s, max_w, scale):
-    """Break a string into lines that fit max_w pixels at scale."""
-    words = s.split(" ")
+class Canvas:
+    """An RGB canvas backed by a flat bytearray."""
+
+    def __init__(self, w, h, bg):
+        self.w = w
+        self.h = h
+        self.px = bytearray(w * h * 3)
+        self.fill_rect(0, 0, w, h, bg)
+
+    def set(self, x, y, color):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            i = (y * self.w + x) * 3
+            self.px[i], self.px[i + 1], self.px[i + 2] = color
+
+    def fill_rect(self, x, y, w, h, color):
+        x0 = max(0, x)
+        y0 = max(0, y)
+        x1 = min(self.w, x + w)
+        y1 = min(self.h, y + h)
+        r, g, b = color
+        for yy in range(y0, y1):
+            base = (yy * self.w + x0) * 3
+            for xx in range(x0, x1):
+                i = base + (xx - x0) * 3
+                self.px[i], self.px[i + 1], self.px[i + 2] = r, g, b
+
+    def hline(self, x, y, w, color, thick=1):
+        self.fill_rect(x, y, w, thick, color)
+
+    def vline(self, x, y, h, color, thick=1):
+        self.fill_rect(x, y, thick, h, color)
+
+    def rect(self, x, y, w, h, color, thick=1):
+        self.hline(x, y, w, color, thick)
+        self.hline(x, y + h - thick, w, color, thick)
+        self.vline(x, y, h, color, thick)
+        self.vline(x + w - thick, y, h, color, thick)
+
+    def line(self, x0, y0, x1, y1, color):
+        """Bresenham line, deterministic."""
+        dx = abs(x1 - x0)
+        dy = -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        while True:
+            self.set(x0, y0, color)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+
+    def disc(self, cx, cy, r, color):
+        for yy in range(cy - r, cy + r + 1):
+            half = int(math.sqrt(max(0, r * r - (yy - cy) ** 2)))
+            self.hline(cx - half, yy, half * 2 + 1, color)
+
+
+# -------------------------------------------------------------------- text ---
+def text_width(text, scale):
+    """Pixel width of text drawn at the given scale (6 px per glyph)."""
+    return len(text) * 6 * scale
+
+
+def draw_text(cv, x, y, text, scale, color):
+    """Draw upper-case text; glyphs are 5x7 cells scaled by `scale`."""
+    cx = x
+    for ch in text.upper():
+        glyph = FONT.get(ch, FONT[' '])
+        for row, line in enumerate(glyph):
+            for col, cell in enumerate(line):
+                if cell == '#':
+                    cv.fill_rect(cx + col * scale, y + row * scale,
+                                 scale, scale, color)
+        cx += 6 * scale
+    return cx
+
+
+def draw_text_centered(cv, cx, y, text, scale, color):
+    draw_text(cv, cx - text_width(text, scale) // 2, y, text, scale, color)
+
+
+def wrap_text(text, scale, max_width):
+    """Greedy word wrap; returns a list of lines that fit max_width."""
+    words = text.split()
     lines = []
     cur = ""
     for word in words:
         trial = word if not cur else cur + " " + word
-        if text_w(trial, scale) <= max_w or not cur:
+        if text_width(trial, scale) <= max_width:
             cur = trial
         else:
-            lines.append(cur)
+            if cur:
+                lines.append(cur)
             cur = word
     if cur:
         lines.append(cur)
     return lines
 
 
-class Canvas:
-    """RGB canvas backed by a bytearray."""
-
-    def __init__(self, w, h, bg):
-        self.w = w
-        self.h = h
-        self.px = bytearray(bytes(bg) * (w * h))
-
-    def _row(self, y, x0, x1, color):
-        if y < 0 or y >= self.h:
-            return
-        x0 = max(0, x0)
-        x1 = min(self.w - 1, x1)
-        if x0 > x1:
-            return
-        i = (y * self.w + x0) * 3
-        n = x1 - x0 + 1
-        self.px[i:i + 3 * n] = bytes(color) * n
-
-    def rect(self, x, y, w, h, color):
-        for yy in range(y, y + h):
-            self._row(yy, x, x + w - 1, color)
-
-    def circle(self, cx, cy, r, color):
-        for dy in range(-r, r + 1):
-            dx = int(math.sqrt(r * r - dy * dy))
-            self._row(cy + dy, cx - dx, cx + dx, color)
-
-    def text(self, x, y, s, scale, color):
-        cx = x
-        for ch in s:
-            g = FONT.get(ch)
-            if g is None:
-                g = FONT[" "]
-            for row in range(7):
-                bits = g[row]
-                for col in range(5):
-                    if bits[col] == "1":
-                        self.rect(cx + col * scale, y + row * scale,
-                                  scale, scale, color)
-            cx += 6 * scale
-        return cx
-
-    def centered(self, y, s, scale, color):
-        w = text_w(s, scale) - scale
-        x = (self.w - w) // 2
-        self.text(x, y, s, scale, color)
-        return 7 * scale
-
-    def wrapped(self, x, y, max_w, s, scale, color, lh=None):
-        if lh is None:
-            lh = 7 * scale + 4
-        lines = wrap(s, max_w, scale)
-        for ln in lines:
-            self.text(x, y, ln, scale, color)
-            y += lh
-        return y, len(lines)
-
-
-# ---------------------------------------------------------------- png
-def encode_png(w, h, px):
-    raw = bytearray()
-    stride = w * 3
-    for y in range(h):
-        raw.append(0)
-        raw += px[y * stride:(y + 1) * stride]
-    comp = zlib.compress(bytes(raw), 6)
-
-    def chunk(typ, data):
-        out = struct.pack(">I", len(data)) + typ + data
-        out += struct.pack(">I", zlib.crc32(typ + data) & 0xffffffff)
-        return out
-
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
-            chunk(b"IDAT", comp) + chunk(b"IEND", b""))
-
-
-# ---------------------------------------------------------------- stories
-# All six stories are from Saturday 28 November 2026.
-LEAD_KICKER = "UKRAINE"
-LEAD_HEADLINE = "Russia launches 162 drones in one night as Ukraine downs 141"
-LEAD_SUMMARY = (
-    "Kyiv says its air defences shot down or jammed 141 of 162 drones in a "
-    "single night, while Moscow claims 1,246 Ukrainian drones downed, "
-    "including more than 400 headed for the capital. Twelve people were "
-    "killed in the exchanges. The figures could not be independently verified."
-)
-
-# (kicker, headline, summary)
-STORIES_LEFT = [
-    ("RIYADH",
-     "Saudi defences stop Houthi missile aimed at Riyadh",
-     "The cruise missile is the third weapon fired at Saudi Arabia in "
-     "72 hours, as Houthi attacks on the kingdom go on."),
-    ("ISRAEL",
-     "Netanyahu offers rival's rival the top job in unity bid",
-     "The prime minister proposes that Eizenkot lead first, warning of "
-     "an existential danger facing the country."),
-    ("TAIWAN",
-     "Taiwan votes in local polls and nuclear referendum",
-     "Voters choose local leaders and vote on scrapping the nuclear-free "
-     "policy, as China sends 33 warplanes and eight warships around "
-     "the island."),
-]
-
-STORIES_RIGHT = [
-    ("USA",
-     "Regulators shut United Fidelity in biggest US bank failure in three years",
-     "The Indiana lender, holding 6 billion dollars, is closed by "
-     "regulators. First Citizens Bank will take over its assets and deposits."),
-    ("AFGHANISTAN",
-     "Blast near Afghan school kills seven pupils",
-     "A mining explosives store beside a secondary school in Asadabad, "
-     "Kunar province, explodes, killing seven students and injuring "
-     "as many as 99."),
-]
-
-NUMBERS = [
-    "162 drones launched at Ukraine",
-    "141 drones downed or jammed",
-    "33 warplanes around Taiwan",
-    "6 billion dollars in failed bank",
-    "99 hurt in Afghan school blast",
-]
-
-
-# ---------------------------------------------------------------- drawing
-def draw_scene(cv, x, y, w, h):
-    """Night sky over Kyiv: stars, skyline, drones, one burst."""
-    cv.rect(x, y, w, h, SLATE)
-    stars = [(40, 18), (120, 30), (210, 14), (300, 26), (420, 12),
-             (520, 28), (640, 16), (760, 30), (860, 14), (920, 26),
-             (60, 60), (180, 70), (700, 64), (840, 58), (470, 48)]
-    for sx, sy in stars:
-        cv.rect(x + sx, y + sy, 2, 2, CREAM)
-    buildings = [(0, 70, 60), (80, 55, 40), (150, 60, 80), (230, 45, 50),
-                 (300, 70, 90), (390, 50, 55), (460, 65, 75), (550, 55, 45),
-                 (620, 60, 85), (710, 48, 50), (780, 62, 70), (860, 55, 55)]
-    for bx, bw, bh in buildings:
-        cv.rect(x + bx, y + h - bh, bw, bh, DARK)
-    # explosion burst
-    cv.circle(x + 700, y + 55, 26, ORANGE)
-    cv.circle(x + 700, y + 55, 14, YELLOW)
-    cv.circle(x + 700, y + 55, 6, (255, 240, 200))
-    # drones
-    for dx, dy in [(200, 40), (330, 70), (520, 30)]:
-        cv.rect(x + dx, y + dy, 18, 4, CREAM)
-        cv.rect(x + dx - 2, y + dy - 4, 6, 2, CREAM)
-        cv.rect(x + dx + 14, y + dy - 4, 6, 2, CREAM)
-        cv.rect(x + dx - 2, y + dy + 6, 6, 2, CREAM)
-        cv.rect(x + dx + 14, y + dy + 6, 6, 2, CREAM)
-
-
-def draw_story(cv, x, y, w, story):
-    kicker, headline, summary = story
-    cv.text(x, y, kicker, 2, RED)
-    y += 14 + 4
-    y, _ = cv.wrapped(x, y, w, headline, 2, INK, lh=18)
-    y += 4
-    y, _ = cv.wrapped(x, y, w, summary, 2, INK, lh=18)
+def draw_para(cv, x, y, text, scale, max_width, color, leading):
+    """Draw a wrapped paragraph; returns the y just below the last line."""
+    for line in wrap_text(text, scale, max_width):
+        draw_text(cv, x, y, line, scale, color)
+        y += leading
     return y
 
 
-def draw_numbers(cv, x, y, w):
-    h = 8 + 14 + 6 + 5 * 18 + 10
-    cv.rect(x, y, w, 1, INK)
-    cv.rect(x, y + h - 1, w, 1, INK)
-    cv.rect(x, y, 1, h, INK)
-    cv.rect(x + w - 1, y, 1, h, INK)
-    yy = y + 8
-    cv.text(x + 10, yy, "THE DAY IN NUMBERS", 2, RED)
-    yy += 14 + 6
-    for item in NUMBERS:
-        cv.text(x + 10, yy, item, 2, INK)
-        yy += 18
-    return y + h
+# --------------------------------------------------------------------- png ---
+def _chunk(tag, data):
+    out = struct.pack(">I", len(data)) + tag + data
+    out += struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    return out
 
 
-def build():
-    cv = Canvas(W, H, PAPER)
-    M = 36
-    CW = W - 2 * M
-    y = 30
-    # masthead
-    cv.centered(y, "THE WORLD TODAY", 8, INK)
-    y += 56 + 10
-    # date line
-    cv.centered(y, "Sunday 29 November 2026", 2, RED)
-    y += 14 + 10
-    # rules
-    cv.rect(M, y, CW, 3, INK)
-    y += 3 + 3
-    cv.rect(M, y, CW, 1, INK)
-    y += 1 + 14
-    # lead story
-    cv.text(M, y, LEAD_KICKER, 2, RED)
-    y += 14 + 8
-    y, _ = cv.wrapped(M, y, CW, LEAD_HEADLINE, 4, INK, lh=32)
-    y += 8
-    y, _ = cv.wrapped(M, y, CW, LEAD_SUMMARY, 2, INK, lh=18)
-    y += 12
-    # illustration
-    band_h = 150
-    draw_scene(cv, M, y, CW, band_h)
-    y += band_h + 6
-    cv.text(M, y, "Night sky over Kyiv as air defences engage incoming drones.",
-            1, GREY)
-    y += 11 + 12
-    # section header
-    cv.rect(M, y, CW, 2, INK)
-    y += 2 + 8
-    cv.text(M, y, "MORE WORLD NEWS", 3, INK)
-    y += 21 + 12
-    # two columns of stories
-    col_w = (CW - 24) // 2
-    left_x = M
-    right_x = M + col_w + 24
-    y0 = y
-    yl = y0
-    for story in STORIES_LEFT:
-        yl = draw_story(cv, left_x, yl, col_w, story)
-        yl += 14
-    yr = y0
-    for story in STORIES_RIGHT:
-        yr = draw_story(cv, right_x, yr, col_w, story)
-        yr += 14
-    yr = draw_numbers(cv, right_x, yr, col_w)
-    # footer
-    y = H - 44
-    cv.rect(M, y, CW, 1, GREY)
-    y += 8
-    cv.centered(y, "Compiled from wire reports. Figures as reported on "
-                "Saturday 28 November 2026.", 1, GREY)
+def save_png(path, cv):
+    """Encode the canvas as an RGB PNG (filter 0 on every scanline)."""
+    raw = bytearray()
+    stride = cv.w * 3
+    for y in range(cv.h):
+        raw.append(0)
+        raw += cv.px[y * stride:(y + 1) * stride]
+    ihdr = struct.pack(">IIBBBBB", cv.w, cv.h, 8, 2, 0, 0, 0)
+    png = (b"\x89PNG\r\n\x1a\n"
+           + _chunk(b"IHDR", ihdr)
+           + _chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+           + _chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(png)
+    return len(png)
+
+
+# ------------------------------------------------------------- illustration --
+def _lcg(seed):
+    """Tiny deterministic pseudo-random generator (fixed seed, no `random`)."""
+    state = seed & 0x7fffffff
+    while True:
+        state = (1103515245 * state + 12345) & 0x7fffffff
+        yield state
+
+
+def draw_kyiv_night(cv, x, y, w, h):
+    """Night sky over Kyiv: stars, moon, skyline, drones, searchlights."""
+    cv.fill_rect(x, y, w, h, NIGHT)
+    # Stars: fixed-seed LCG so the picture is identical on every run.
+    rnd = _lcg(20261128)
+    for _ in range(110):
+        sx = x + next(rnd) % (w - 4) + 2
+        sy = y + next(rnd) % int(h * 0.62) + 2
+        bright = next(rnd) % 3
+        if bright == 0:
+            cv.fill_rect(sx, sy, 2, 2, STAR)
+        else:
+            cv.set(sx, sy, STAR)
+    # Moon, upper right.
+    cv.disc(x + w - 95, y + 42, 26, MOON)
+    cv.disc(x + w - 104, y + 36, 22, NIGHT)  # bite taken out: crescent
+    # Searchlight beams rising from the rooftops, each from its own base.
+    base_y = y + h - 34
+    for base_x, tip_x, tip_y in ((x + 150, x + 110, y + 18),
+                                 (x + 430, x + 470, y + 8),
+                                 (x + 700, x + 660, y + 26)):
+        cv.line(base_x, base_y, tip_x, tip_y, BEAM)
+        cv.line(base_x + 1, base_y, tip_x + 1, tip_y, BEAM)
+    # Skyline silhouettes along the bottom, with lit windows.
+    rnd = _lcg(1129)
+    bx = x
+    while bx < x + w - 30:
+        bw = 34 + next(rnd) % 46
+        bh = 26 + next(rnd) % 58
+        cv.fill_rect(bx, base_y - bh, bw, bh + 34, NIGHT_DEEP)
+        for wy in range(base_y - bh + 6, base_y - 4, 11):
+            for wx in range(bx + 5, bx + bw - 5, 12):
+                if next(rnd) % 3 == 0:
+                    cv.fill_rect(wx, wy, 3, 4, WINDOW)
+        bx += bw + 4
+    # Drones: small bright dots with short trails, one red navigation light.
+    drones = [(x + 120, y + 52), (x + 260, y + 34), (x + 380, y + 66),
+              (x + 540, y + 30), (x + 660, y + 58), (x + 790, y + 40)]
+    for dx, dy in drones:
+        cv.line(dx - 14, dy + 3, dx, dy, STAR)
+        cv.fill_rect(dx, dy, 3, 3, WHITE)
+    cv.fill_rect(drones[2][0] + 5, drones[2][1], 2, 2, RED)
+    # Flak bursts: small plus-shaped sparkles where air defences fired.
+    for bx, by in ((x + 200, y + 44), (x + 480, y + 72),
+                   (x + 610, y + 26), (x + 830, y + 84)):
+        cv.hline(bx - 4, by, 9, (255, 220, 130))
+        cv.vline(bx, by - 4, 9, (255, 220, 130))
+        cv.set(bx - 3, by - 3, (255, 220, 130))
+        cv.set(bx + 3, by - 3, (255, 220, 130))
+        cv.set(bx - 3, by + 3, (255, 220, 130))
+        cv.set(bx + 3, by + 3, (255, 220, 130))
+    # Tracer fire climbing from the rooftops toward the drones.
+    for tx, ty in ((x + 210, y + 96), (x + 470, y + 100),
+                   (x + 640, y + 92)):
+        cv.line(tx, base_y, tx + 6, ty, (255, 180, 80))
+        cv.line(tx + 2, base_y, tx + 8, ty, (255, 180, 80))
+    # Caption inside the picture, bottom left.
+    draw_text(cv, x + 10, y + h - 20, "KYIV UNDER A NIGHT SKY",
+              1, (200, 205, 235))
+
+
+# ------------------------------------------------------------------- layout --
+MX = 36                      # left/right margin
+CW = W - 2 * MX              # content width: 952
+
+STORIES = [
+    ("RIYADH", "MISSILE AT RIYADH DOWNED",
+     "SAUDI DEFENCES SHOT DOWN A HOUTHI CRUISE MISSILE AIMED AT RIYADH, "
+     "THE THIRD ATTACK ON THE KINGDOM IN 72 HOURS."),
+    ("ISRAEL", "EIZENKOT TO LEAD FIRST",
+     "NETANYAHU PROPOSED EIZENKOT LEAD A UNITY GOVERNMENT FIRST, "
+     "CITING EXISTENTIAL DANGER."),
+    ("TAIWAN", "TAIWAN VOTES, JETS CIRCLE",
+     "VOTERS IN 22 COUNTIES AND CITIES VOTED IN LOCAL ELECTIONS AND A "
+     "NUCLEAR REFERENDUM AS 33 WARPLANES CIRCLED."),
+    ("USA", "A $6BN BANK FAILURE",
+     "REGULATORS CLOSED UNITED FIDELITY BANK OF INDIANA, WITH $6 BILLION "
+     "IN ASSETS. FIRST CITIZENS WILL TAKE OVER."),
+    ("AFGHANISTAN", "SCHOOL BLAST KILLS SEVEN",
+     "AN EXPLOSIVES STORE BESIDE A SCHOOL IN ASADABAD, KUNAR, EXPLODED, "
+     "KILLING SEVEN PUPILS AND INJURING 99."),
+]
+
+LEAD_BODY = ("RUSSIA LAUNCHED 162 DRONES AT UKRAINE IN A SINGLE NIGHT; "
+             "KYIV SAID 141 WERE SHOT DOWN OR JAMMED. MOSCOW CLAIMED "
+             "1,246 UKRAINIAN DRONES DOWNED, A FIGURE NOT INDEPENDENTLY "
+             "VERIFIED. TWELVE PEOPLE WERE KILLED.")
+
+NUMBERS = [
+    ("162", "DRONES LAUNCHED"),
+    ("141", "SHOT DOWN"),
+    ("33", "WARPLANES"),
+    ("7", "PUPILS KILLED"),
+]
+
+FOOTER = ("SOURCES: UKRAINIAN AIR FORCE AND RUSSIAN DEFENCE MINISTRY "
+          "STATEMENTS, SAUDI DEFENCE STATEMENTS, ISRAELI PRESS, TAIWAN "
+          "ELECTION AUTHORITIES AND DEFENCE MINISTRY, US REGULATORS AND "
+          "THE FDIC, AND LOCAL OFFICIALS IN KUNAR, VIA WIRE REPORTS. ALL "
+          "STORIES FROM SATURDAY 28 NOVEMBER 2026.")
+
+
+def draw_column_story(cv, x, y, w, kicker, headline, body):
+    """One small story: kicker, headline, wrapped body. Returns next y."""
+    draw_text(cv, x, y, kicker, 2, RED)
+    y += 18
+    y = draw_para(cv, x, y, headline, 3, w, INK, 26)
+    y += 4
+    y = draw_para(cv, x, y, body, 2, w, INK, 18)
+    return y
+
+
+def build_page():
+    cv = Canvas(W, H, WHITE)
+
+    # Masthead.
+    draw_text_centered(cv, W // 2, 26, "THE WORLD TODAY", 7, INK)
+    cv.hline(MX, 88, CW, RULE, 3)
+    draw_text_centered(cv, W // 2, 98, "SUNDAY 29 NOVEMBER 2026", 2, INK)
+    cv.hline(MX, 122, CW, RULE, 2)
+
+    # Lead story.
+    draw_text(cv, MX, 134, "UKRAINE", 2, RED)
+    draw_text(cv, MX, 152, "162 DRONES IN ONE NIGHT", 4, INK)
+    draw_text(cv, MX, 188,
+              "KYIV SAYS 141 SHOT DOWN OR JAMMED AS 12 ARE KILLED", 2, GREY)
+    draw_kyiv_night(cv, MX, 212, CW, 170)
+    y = draw_para(cv, MX, 394, LEAD_BODY, 2, CW, INK, 20)
+    cv.hline(MX, 486, CW, RULE, 2)
+
+    # Two columns: three stories left, two right.
+    col_w = (CW - 20) // 2
+    left_x = MX
+    right_x = MX + col_w + 20
+    y = 500
+    for kicker, headline, body in STORIES[:3]:
+        y = draw_column_story(cv, left_x, y, col_w, kicker, headline, body)
+        y += 14
+    y = 500
+    for kicker, headline, body in STORIES[3:]:
+        y = draw_column_story(cv, right_x, y, col_w, kicker, headline, body)
+        y += 14
+
+    # The day in numbers.
+    box_y = 868
+    cv.rect(MX, box_y, CW, 92, RULE, 2)
+    draw_text_centered(cv, W // 2, box_y + 8, "THE DAY IN NUMBERS", 2, INK)
+    seg = CW // 4
+    for i, (num, label) in enumerate(NUMBERS):
+        cx = MX + seg * i + seg // 2
+        draw_text_centered(cv, cx, box_y + 30, num, 4, RED)
+        draw_text_centered(cv, cx, box_y + 66, label, 2, INK)
+        if i:
+            cv.vline(MX + seg * i, box_y + 28, 56, GREY, 1)
+
+    # Footer source line.
+    draw_para(cv, MX, 974, FOOTER, 1, CW, GREY, 11)
     return cv
 
 
 def main():
-    here = os.path.dirname(os.path.abspath(__file__))
-    out_dir = os.path.join(here, "output")
+    out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "output")
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "29-nov-2026-news.png")
-    cv = build()
-    data = encode_png(W, H, cv.px)
-    with open(out_path, "wb") as f:
-        f.write(data)
-    print("wrote %s (%d bytes, %dx%d)" % (out_path, len(data), W, H))
+    cv = build_page()
+    size = save_png(out_path, cv)
+    print("wrote %s (%d bytes, %dx%d)" % (out_path, size, W, H))
 
 
 if __name__ == "__main__":
